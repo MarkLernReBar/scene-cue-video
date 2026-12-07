@@ -1,12 +1,13 @@
 # scene-cue-video
 
 **Narrated data videos fail silently when AI-generated scenes drift from report numbers or when TTS timing shifts visuals ahead of speech, shipping a plausible wrong video with zero errors.**
-`scene-cue-video` enforces fail-closed scene contract validation, declarative prop binding (`$bind`, `$each`, `$repeat`, `$require`), derived scene dropping, and whole-script word-to-section cue alignment using only the Python 3.11+ standard library.
+`scene-cue-video` enforces fail-closed scene contract validation, declarative prop binding (`$bind`, `$each`, `$repeat`, `$require`), derived scene dropping, whole-script word-to-section cue alignment in Python 3.11+ (stdlib only), and a zero-dependency TypeScript measurement and eased frame-locked scroll runtime (`ts/`).
 
 [![CI](https://github.com/MarkLernReBar/scene-cue-video/actions/workflows/ci.yml/badge.svg)](https://github.com/MarkLernReBar/scene-cue-video/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
-![Tests: 33 passed](https://img.shields.io/badge/tests-33%20passed-brightgreen.svg)
-![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)
+![Node 24+](https://img.shields.io/badge/node-24%2B-blue.svg)
+![Tests: 47 passed](https://img.shields.io/badge/tests-37%20py%20%2B%2010%20ts%20passed-brightgreen.svg)
+![Dependencies: zero runtime deps](https://img.shields.io/badge/dependencies-zero%20runtime%20deps-brightgreen.svg)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 ## Why standard approaches break
@@ -19,11 +20,12 @@ Rendering a video from an LLM script and a template component hides missing data
 | Untrusted report data treated as template syntax | Interpolate raw customer or web-scraped JSON inside template strings, letting payload keys alter rendering logic. | `_Resolver` walks only the contract declaration tree, never resolved data. A dict shaped like `{"$bind": "..."}` inside `report_data` is rejected as a container rather than evaluated, and `contains_binding_marker` blocks any surviving `$` key on output. |
 | Orphaned narration over dropped scenes | Drop optional scenes independently from the script or fail on required props for scenes the script never spoke. | `resolve_scenes_for_render` derives surviving scenes from spoken narration keys before resolving props, records a `DroppedScene` receipt for every omission, rejects unowned or dropped `rendered_keys`, and blocks any non-empty contract whose scenes all drop. |
 | Mis-timed cuts from wrong audio or non-speech ASR tokens | Accept partial word matches or admit ASR `audio_event` and `spacing` entries, shifting every downstream cut. | `parse_asr_words` keeps only entries where `type == "word"`. `align_segments_report` rejects transcripts below `MIN_MATCHED_TOKEN_RATIO` (`0.50`), splits contested gaps proportionally, and interpolates unmatched segments between neighbors. |
-| Silent option typos and cross-runtime key drift | Ignore misspelled marker options (`optinal: true`) or strip non-ASCII digits differently between Python and TypeScript. | Every marker envelope and format name (`currency`, `number`, `integer`, `percent`, `percent_points`) is a closed set. `narration_key_family` strips only trailing ASCII `_[0-9]+$` suffixes. |
+| Silent option typos and cross-runtime key drift | Ignore misspelled marker options (`optinal: true`) or strip non-ASCII digits differently between Python and TypeScript. | Every marker envelope and format name (`currency`, `number`, `integer`, `percent`, `percent_points`) is a closed set. `narration_key_family` strips only trailing ASCII `_[0-9]+$` suffixes, and cross-language parity checks verify Python and TypeScript `SCENE_KINDS` match exactly. |
+| Compounding `offsetTop` scroll drift between measure and display mounts | Measure scenes inside a wider off-screen container (`1760px`) while rendering in a narrower column (`1052px`), shortening wrapped blocks during measurement and compounding scroll errors downward. | `ts/src/sceneMeasurement.ts` pins both mounts to one `SCENE_COLUMN_WIDTH = 1052` authority with zero width arithmetic, inverts scene-owned `narration_keys` with null-on-miss lookup, and applies quadratic ease-in-out frame-locked scroll interpolation. |
 
 ## Verify in 30 seconds
 
-Install with dev tools, run all 33 tests, and compile the 4-scene offline quarterly business review demo with zero API keys:
+Install with dev tools, run all 37 Python tests and 10 TypeScript tests, and compile the 4-scene offline quarterly business review demo with zero API keys:
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
@@ -31,6 +33,7 @@ pip install -e ".[dev]"
 
 pytest -q
 PYTHONPATH=src python3 examples/demo.py
+(cd ts && npm test)
 ```
 
 Or install directly from GitHub:
@@ -79,6 +82,9 @@ Excerpt from running `PYTHONPATH=src python3 examples/demo.py`:
 
 6. SECURITY INVARIANT: NEVER RE-EVALUATE REPORT DATA
    blocked marker-shaped container in report data: scenes[0].props.title
+
+7. CROSS-LANGUAGE RUNTIME PARITY (PYTHON <-> TYPESCRIPT)
+   SCENE_KINDS parity verified: ['title_card', 'stat_grid', 'comparison', 'screenshot', 'derivation', 'cta'] (width authority=1052px)
 ```
 
 ## Architecture and core mechanics
@@ -149,20 +155,37 @@ print(plan.scenes[0]["props"])
 print(plan.cues[0].to_dict())
 ```
 
+### TypeScript measurement and scroll runtime
+
+`ts/src/sceneMeasurement.ts` ships a zero-dependency TypeScript runtime (Node 24+ native execution, strict `tsc` clean) implementing the browser/renderer half of the contract:
+
+- **Single column-width authority.** `SCENE_COLUMN_WIDTH = 1052` is consumed directly by `createMeasureContainerStyle()` and `createDisplayColumnStyle()` with zero arithmetic. `auditWidthAuthority()` and `detectOffsetTopDrift()` verify that off-screen measurement and visible display never diverge and compound `offsetTop` drift.
+- **Cross-language `SCENE_KINDS` parity.** Both `extractPythonSceneKinds` + `checkSceneKindsParity` (TypeScript) and `extract_ts_scene_kinds` + `verify_scene_kinds_parity` (Python) verify exact set and order equality across `('title_card', 'stat_grid', 'comparison', 'screenshot', 'derivation', 'cta')`.
+- **Scene-owned `narration_keys` inversion.** `bindScenesToNarration()` builds exclusive `narration_key -> anchor` and `anchor -> keys` maps, reporting every duplicate or missing declaration as an error. `resolveSceneAnchor()` matches exact keys before ASCII `narrationKeyFamily()` stems and returns `null` on misses instead of silently scrolling to `0`.
+- **Eased frame-locked scroll interpolation.** `buildSceneScrollKeyframes()` separates `unownedKeys` (declaration defects) from pre-measurement `unmeasuredAnchors`, prefers absolute audio timestamps over word-count estimates, and `interpolateSceneScroll()` eases transitions smoothly across integer frames using symmetric quadratic ease-in-out (`easeInOutQuad`).
+
 ### Project layout
 
 ```text
 src/scene_cue_video/
-  contracts.py    closed scene contract schema, option vocabularies, write-path validation
+  contracts.py    closed scene contract schema, SCENE_KINDS parity, layout constants
   prop_binder.py  $bind, $each, $repeat, $require resolver, derived drops, leak detector
   timestamps.py   character-to-word parsing, paragraph boundaries, fail-closed ASR filtering
   cue_aligner.py  whole-script SequenceMatcher alignment, gap splitting, RenderPlan compiler
   cli.py          validate, align, and compile subcommands
   py.typed        PEP 561 type marker
+ts/
+  package.json    zero runtime dependencies, Node 24+ test and typecheck scripts
+  tsconfig.json   strict TypeScript configuration
+  src/
+    sceneMeasurement.ts   width authority, SCENE_KINDS parity, narration inversion, eased scroll
+  tests/
+    sceneMeasurement.test.mjs  10 node:test runtime and cross-language parity tests
 examples/
   demo.py         4-scene B2B SaaS QBR compilation and failure-mode proof
 tests/
   test_contracts.py
+  test_cross_language_parity.py
   test_prop_binder.py
   test_timestamps_and_alignment.py
 ```
@@ -174,6 +197,7 @@ ruff check src tests examples
 mypy src --ignore-missing-imports
 pytest -v
 PYTHONPATH=src python3 examples/demo.py
+(cd ts && npm test && npm run typecheck)
 ```
 
 <!-- PORTFOLIO_STACK_START -->

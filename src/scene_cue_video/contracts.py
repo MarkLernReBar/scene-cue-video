@@ -10,6 +10,29 @@ from typing import Any
 #: Required top-level keys on every declared scene object.
 SCENE_ENVELOPE_KEYS: tuple[str, ...] = ("kind", "anchor", "narration_keys", "props")
 
+#: Canonical built-in scene kinds shared with the TypeScript measurement runtime.
+SCENE_KINDS: tuple[str, ...] = (
+    "title_card",
+    "stat_grid",
+    "comparison",
+    "screenshot",
+    "derivation",
+    "cta",
+)
+
+#: Single-column layout geometry constants shared with the TypeScript scroll runtime.
+SCENE_COLUMN_WIDTH = 1052
+SCENE_VIEWPORT_HEIGHT = 860
+SCENE_SCROLL_PADDING = 500
+SCENE_REVEAL_PADDING = 60
+
+#: Pattern matching the TypeScript ``export const SCENE_KINDS = [...] as const`` authority.
+_TS_SCENE_KINDS_BLOCK_RE = re.compile(
+    r"export\s+const\s+SCENE_KINDS\s*=\s*\[(?P<body>[^\]]*)\]\s*as\s+const\s*;",
+    re.DOTALL,
+)
+_TS_STRING_LITERAL_RE = re.compile(r"""['"]([^'"]+)['"]""")
+
 #: Scene-level markers that sit beside the required envelope keys.
 REPEAT_KEY = "$repeat"
 REQUIRE_KEY = "$require"
@@ -166,6 +189,49 @@ def narration_key_family(key: str) -> str:
     return _NARRATION_KEY_FAMILY_RE.sub("", str(key))
 
 
+def extract_ts_scene_kinds(ts_source: str) -> tuple[str, ...]:
+    """Extract the literal ``SCENE_KINDS`` tuple from TypeScript runtime source.
+
+    Reads ``export const SCENE_KINDS = [...] as const;`` so Python contract tests
+    fail closed if the TypeScript renderer adds, renames, or reorders a scene kind.
+    """
+    match = _TS_SCENE_KINDS_BLOCK_RE.search(ts_source)
+    if match is None:
+        raise ContractValidationError(
+            "Could not locate `export const SCENE_KINDS = [...] as const;` in TypeScript source."
+        )
+    kinds = tuple(_TS_STRING_LITERAL_RE.findall(match.group("body")))
+    if not kinds:
+        raise ContractValidationError("Extracted TypeScript SCENE_KINDS list is empty.")
+    return kinds
+
+
+def verify_scene_kinds_parity(
+    other_kinds: Sequence[str],
+    *,
+    expected: Sequence[str] = SCENE_KINDS,
+) -> tuple[str, ...]:
+    """Assert exact set and order equality between two runtime ``SCENE_KINDS`` lists."""
+    expected_tuple = tuple(expected)
+    other_tuple = tuple(other_kinds)
+    missing = [kind for kind in expected_tuple if kind not in other_tuple]
+    extra = [kind for kind in other_tuple if kind not in expected_tuple]
+    if missing or extra:
+        parts: list[str] = []
+        if missing:
+            parts.append(f"missing={missing}")
+        if extra:
+            parts.append(f"extra={extra}")
+        raise ContractValidationError(
+            f"SCENE_KINDS cross-language drift detected ({', '.join(parts)})."
+        )
+    if other_tuple != expected_tuple:
+        raise ContractValidationError(
+            f"SCENE_KINDS order drift detected: expected {expected_tuple!r}, got {other_tuple!r}."
+        )
+    return other_tuple
+
+
 def _condition_stem(key: str) -> str:
     stripped = _REPEAT_TOKEN_SUFFIX_RE.sub("", str(key))
     return narration_key_family(stripped)
@@ -217,15 +283,22 @@ def _scene_json_value(value: Any, *, path: str) -> Any:
     )
 
 
-def validate_scene_contract(value: Any) -> tuple[dict[str, Any], ...]:
+def validate_scene_contract(
+    value: Any,
+    *,
+    allowed_kinds: Sequence[str] | None = None,
+) -> tuple[dict[str, Any], ...]:
     """Validate a declared scene list and return deep-copied plain dicts.
 
     Enforces closed scene envelopes, unique anchors, unique narration-key
     ownership, closed option sets for ``$repeat`` and ``$require``, and
-    reachable ``when_spoken`` conditions.
+    reachable ``when_spoken`` conditions. When ``allowed_kinds`` is supplied,
+    every scene's ``kind`` must appear in that closed runtime vocabulary.
     """
     if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, (list, tuple)):
         raise ContractValidationError("Scene contract must be a list of scene objects.")
+
+    allowed_kind_set = set(allowed_kinds) if allowed_kinds is not None else None
 
     scenes: list[dict[str, Any]] = []
     anchor_owner: dict[str, int] = {}
@@ -311,6 +384,11 @@ def validate_scene_contract(value: Any) -> tuple[dict[str, Any], ...]:
                 )
 
         kind = _scene_identifier(scene["kind"], path=f"{path}.kind")
+        if allowed_kind_set is not None and kind not in allowed_kind_set:
+            raise ContractValidationError(
+                f"{path}.kind '{kind}' is not in allowed_kinds "
+                f"({', '.join(allowed_kinds or ())})."
+            )
         anchor = _scene_identifier(scene["anchor"], path=f"{path}.anchor")
         if anchor in anchor_owner:
             raise ContractValidationError(

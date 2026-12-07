@@ -1,0 +1,21 @@
+{
+  "name": "scene-cue-video-runtime",
+  "version": "0.1.0",
+  "description": "Zero-dependency TypeScript scene measurement, narration binding, and eased frame-locked scroll runtime.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/sceneMeasurement.d.ts",
+      "default": "./dist/sceneMeasurement.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test tests/sceneMeasurement.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.json"
+  }
+}

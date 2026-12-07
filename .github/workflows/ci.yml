@@ -48,3 +48,22 @@ jobs:
 
       - name: Build wheel
         run: pip wheel --no-deps .
+
+  ts-runtime:
+    name: TypeScript Runtime (Node 24)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Run TypeScript runtime tests
+        working-directory: ts
+        run: npm test
+
+      - name: Type-check TypeScript runtime
+        working-directory: ts
+        run: npx --yes -p typescript@5.6.3 tsc --noEmit -p tsconfig.json

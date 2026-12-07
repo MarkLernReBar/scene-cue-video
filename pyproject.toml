@@ -43,3 +43,9 @@ select = ["E4", "E7", "E9", "F", "W", "I"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["scene_cue_video"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_redundant_casts = true
+ignore_missing_imports = true
+files = ["src"]

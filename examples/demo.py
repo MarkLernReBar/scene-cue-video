@@ -13,16 +13,21 @@ from __future__ import annotations
 
 import copy
 import time
+from pathlib import Path
 from typing import Any
 
 from scene_cue_video import (
+    SCENE_COLUMN_WIDTH,
+    SCENE_KINDS,
     CueAlignmentError,
     SceneBindingError,
     build_script_text,
     characters_to_words,
     compile_render_plan,
     contains_binding_marker,
+    extract_ts_scene_kinds,
     score_alignment_quality,
+    verify_scene_kinds_parity,
 )
 
 
@@ -278,6 +283,15 @@ def main() -> int:
         raise AssertionError("Expected SceneBindingError when report scalar is a marker dict")
     except SceneBindingError as exc:
         print(f"   blocked marker-shaped container in report data: {exc.failures[0].contract_path}")
+
+    # 7. Prove cross-language SCENE_KINDS parity against TypeScript runtime.
+    print("\n7. CROSS-LANGUAGE RUNTIME PARITY (PYTHON <-> TYPESCRIPT)")
+    ts_runtime_path = (
+        Path(__file__).resolve().parent.parent / "ts" / "src" / "sceneMeasurement.ts"
+    )
+    ts_kinds = extract_ts_scene_kinds(ts_runtime_path.read_text(encoding="utf-8"))
+    verify_scene_kinds_parity(ts_kinds, expected=SCENE_KINDS)
+    print(f"   SCENE_KINDS parity verified: {list(ts_kinds)} (width authority={SCENE_COLUMN_WIDTH}px)")
 
     print("\ndemo complete: validate -> parse timestamps -> align cues -> bind props -> leak guard")
     return 0
